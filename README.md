@@ -37,12 +37,13 @@ which may still hold template expressions. Helm `values`, `valuesObject`,
 messages are never decoded. A missing root Application (or no Argo CD at
 all) is `ok` with `root_found: false` and empty lists.
 
-The optional `cluster.gluekube` object carries `gluekube_version`,
-`control_plane_node_version` and `worker_nodes_version`, copied from the
-ConfigMap GlueKube maintains in `default`. It is best effort: when the
+The optional `cluster.gluekube` object carries `gluekube_version` (a string) and
+`control_plane_node_versions` / `worker_node_versions` (arrays of strings),
+copied from the ConfigMap GlueKube maintains in `default`, where the two lists
+are stored as JSON arrays (`'["v1.34.12","v1.35.9"]'`). It is best effort: when the
 ConfigMap is absent, empty, or cannot be read (403, 5xx), the object is
-omitted and the `cluster` section stays `ok`; keys that are missing or blank
-are omitted individually. Other keys in the ConfigMap are never read.
+omitted and the `cluster` section stays `ok`; keys that are missing, blank,
+malformed (not a JSON array of strings) or empty are omitted individually. Other keys in the ConfigMap are never read.
 
 It never collects values, manifests, hooks, descriptions, env vars, args,
 volumes or any other pod spec field. The payload types are closed Go structs

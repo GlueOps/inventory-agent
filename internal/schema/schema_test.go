@@ -56,9 +56,9 @@ func SampleEnvelope() Envelope {
 						ContainerRuntimeVersion: "containerd://2.2.7-k3s1",
 					}},
 					Gluekube: &Gluekube{
-						GluekubeVersion:         "v1.35.9-gluekube.4",
-						ControlPlaneNodeVersion: "v1.35.9+k3s1",
-						WorkerNodesVersion:      "v1.35.8+k3s1",
+						GluekubeVersion:          "v1.35.9-gluekube.5",
+						ControlPlaneNodeVersions: []string{"v1.35.9"},
+						WorkerNodeVersions:       []string{"v1.34.12", "v1.35.9"},
 					},
 				},
 			},

@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sort"
 	"strings"
@@ -85,14 +86,37 @@ func gluekubeMetadata(ctx context.Context, client kubernetes.Interface, log *slo
 		return nil
 	}
 	gk := &schema.Gluekube{
-		GluekubeVersion:         strings.TrimSpace(cm.Data["gluekube_version"]),
-		ControlPlaneNodeVersion: strings.TrimSpace(cm.Data["control_plane_node_version"]),
-		WorkerNodesVersion:      strings.TrimSpace(cm.Data["worker_nodes_version"]),
+		GluekubeVersion:          strings.TrimSpace(cm.Data["gluekube_version"]),
+		ControlPlaneNodeVersions: versionList(cm.Data, "control_plane_node_versions", log),
+		WorkerNodeVersions:       versionList(cm.Data, "worker_node_versions", log),
 	}
-	if *gk == (schema.Gluekube{}) {
+	if gk.GluekubeVersion == "" && gk.ControlPlaneNodeVersions == nil && gk.WorkerNodeVersions == nil {
 		return nil
 	}
 	return gk
+}
+
+// versionList decodes a ConfigMap value holding a JSON array of strings, such
+// as '["v1.34.12","v1.35.9"]'. Entries are trimmed and blank ones dropped, in
+// the order given. A missing key, malformed JSON, a non-string entry or an
+// empty list yields nil (the field is omitted); only the key name is logged.
+func versionList(data map[string]string, key string, log *slog.Logger) []string {
+	raw, ok := data[key]
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var in []string
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		log.Warn("gluekube metadata key malformed", "section", "cluster", "key", key, "reason", schema.ErrDecodeFailed)
+		return nil
+	}
+	var out []string
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ClusterUID returns the UID of the kube-system Namespace (a single GET, so

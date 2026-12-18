@@ -82,12 +82,13 @@ type ClusterData struct {
 }
 
 // Gluekube is the GlueKube release and node versions recorded by GlueKube in
-// the default/gluekube-metadata ConfigMap. Keys missing from the ConfigMap
-// are omitted rather than sent as empty strings.
+// the default/gluekube-metadata ConfigMap, where the two node lists are stored
+// as JSON arrays of strings. Keys that are missing, blank, malformed or empty
+// are omitted rather than sent as empty values.
 type Gluekube struct {
-	GluekubeVersion         string `json:"gluekube_version,omitempty"`
-	ControlPlaneNodeVersion string `json:"control_plane_node_version,omitempty"`
-	WorkerNodesVersion      string `json:"worker_nodes_version,omitempty"`
+	GluekubeVersion          string   `json:"gluekube_version,omitempty"`
+	ControlPlaneNodeVersions []string `json:"control_plane_node_versions,omitempty"`
+	WorkerNodeVersions       []string `json:"worker_node_versions,omitempty"`
 }
 
 // Node is one entry per node the API lists, taken from node.status.nodeInfo.

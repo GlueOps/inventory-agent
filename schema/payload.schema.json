@@ -77,8 +77,8 @@
       "additionalProperties": false,
       "properties": {
         "gluekube_version": { "type": "string" },
-        "control_plane_node_version": { "type": "string" },
-        "worker_nodes_version": { "type": "string" }
+        "control_plane_node_versions": { "type": "array", "items": { "type": "string" } },
+        "worker_node_versions": { "type": "array", "items": { "type": "string" } }
       }
     },
     "node": {
