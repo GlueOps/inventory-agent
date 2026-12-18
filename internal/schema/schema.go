@@ -76,6 +76,18 @@ type ClusterData struct {
 	K8sMinor   string `json:"k8s_minor"`
 	Platform   string `json:"platform"`
 	Nodes      []Node `json:"nodes"`
+	// Gluekube is read from the default/gluekube-metadata ConfigMap. It is
+	// omitted when the ConfigMap is absent or unreadable.
+	Gluekube *Gluekube `json:"gluekube,omitempty"`
+}
+
+// Gluekube is the GlueKube release and node versions recorded by GlueKube in
+// the default/gluekube-metadata ConfigMap. Keys missing from the ConfigMap
+// are omitted rather than sent as empty strings.
+type Gluekube struct {
+	GluekubeVersion         string `json:"gluekube_version,omitempty"`
+	ControlPlaneNodeVersion string `json:"control_plane_node_version,omitempty"`
+	WorkerNodesVersion      string `json:"worker_nodes_version,omitempty"`
 }
 
 // Node is one entry per node the API lists, taken from node.status.nodeInfo.

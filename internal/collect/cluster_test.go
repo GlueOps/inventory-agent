@@ -70,6 +70,96 @@ func TestClusterCollectsVersionAndNodes(t *testing.T) {
 	}
 }
 
+func gluekubeCM(data map[string]string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "gluekube-metadata", Namespace: "default"},
+		Data:       data,
+	}
+}
+
+func TestClusterGluekubeMetadataPresent(t *testing.T) {
+	client := clusterClient(node("n1"), gluekubeCM(map[string]string{
+		"gluekube_version":           "v1.35.9-gluekube.4",
+		"control_plane_node_version": "v1.35.9+k3s1",
+		"worker_nodes_version":       "v1.35.8+k3s1",
+		"unrelated":                  "should-not-leak",
+	}))
+	log, _ := testLogger()
+	section := Cluster(context.Background(), client, log)
+	gk := section.Data.Gluekube
+	if section.Status != payload.StatusOK || gk == nil {
+		t.Fatalf("unexpected: %+v", section)
+	}
+	if gk.GluekubeVersion != "v1.35.9-gluekube.4" || gk.ControlPlaneNodeVersion != "v1.35.9+k3s1" || gk.WorkerNodesVersion != "v1.35.8+k3s1" {
+		t.Fatalf("unexpected gluekube: %+v", gk)
+	}
+	raw, _ := json.Marshal(section)
+	if contains(string(raw), "should-not-leak") {
+		t.Error("unknown ConfigMap keys leaked into the payload")
+	}
+}
+
+func TestClusterGluekubeMetadataAbsentIsOmitted(t *testing.T) {
+	log, _ := testLogger()
+	section := Cluster(context.Background(), clusterClient(node("n1")), log)
+	if section.Status != payload.StatusOK || section.Data.Gluekube != nil {
+		t.Fatalf("expected ok without gluekube, got %+v", section)
+	}
+	raw, _ := json.Marshal(section)
+	if contains(string(raw), "gluekube") {
+		t.Errorf("gluekube key must be omitted when the ConfigMap is absent: %s", raw)
+	}
+}
+
+func TestClusterGluekubeMetadataPartialOmitsMissingKeys(t *testing.T) {
+	client := clusterClient(node("n1"), gluekubeCM(map[string]string{"gluekube_version": " v1.35.9-gluekube.4 ", "worker_nodes_version": "  "}))
+	log, _ := testLogger()
+	section := Cluster(context.Background(), client, log)
+	raw, _ := json.Marshal(section.Data.Gluekube)
+	if string(raw) != `{"gluekube_version":"v1.35.9-gluekube.4"}` {
+		t.Fatalf("unexpected partial payload: %s", raw)
+	}
+}
+
+func TestClusterGluekubeMetadataMultiVersionWorkersPassThrough(t *testing.T) {
+	client := clusterClient(node("n1"), gluekubeCM(map[string]string{
+		"gluekube_version":     "v1.35.9-gluekube.4",
+		"worker_nodes_version": "v1.34.12,v1.35.9",
+	}))
+	log, _ := testLogger()
+	section := Cluster(context.Background(), client, log)
+	if got := section.Data.Gluekube.WorkerNodesVersion; got != "v1.34.12,v1.35.9" {
+		t.Fatalf("worker version list must be passed through verbatim, got %q", got)
+	}
+}
+
+func TestClusterGluekubeMetadataEmptyConfigMapIsOmitted(t *testing.T) {
+	log, _ := testLogger()
+	section := Cluster(context.Background(), clusterClient(node("n1"), gluekubeCM(nil)), log)
+	if section.Data.Gluekube != nil {
+		t.Fatalf("expected nil, got %+v", section.Data.Gluekube)
+	}
+}
+
+func TestClusterGluekubeMetadataErrorsDoNotFailSection(t *testing.T) {
+	for name, err := range map[string]error{
+		"forbidden":   apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "gluekube-metadata", errors.New("denied")),
+		"unavailable": apierrors.NewServiceUnavailable("down"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := clusterClient(node("n1"))
+			client.PrependReactor("get", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, err
+			})
+			log, _ := testLogger()
+			section := Cluster(context.Background(), client, log)
+			if section.Status != payload.StatusOK || section.Data == nil || section.Data.Gluekube != nil || len(section.Data.Nodes) != 1 {
+				t.Fatalf("section must stay ok without gluekube, got %+v", section)
+			}
+		})
+	}
+}
+
 func contains(s, sub string) bool { return len(sub) > 0 && len(s) >= len(sub) && indexOf(s, sub) >= 0 }
 
 func indexOf(s, sub string) int {
