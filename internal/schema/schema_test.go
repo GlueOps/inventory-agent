@@ -55,6 +55,11 @@ func SampleEnvelope() Envelope {
 						KernelVersion:           "6.12.107+deb13-amd64",
 						ContainerRuntimeVersion: "containerd://2.2.7-k3s1",
 					}},
+					Gluekube: &Gluekube{
+						GluekubeVersion:          "v1.35.9-gluekube.5",
+						ControlPlaneNodeVersions: []string{"v1.35.9"},
+						WorkerNodeVersions:       []string{"v1.34.12", "v1.35.9"},
+					},
 				},
 			},
 			HelmReleases: HelmReleasesSection{
@@ -176,6 +181,7 @@ func TestSampleEnvelopeValidatesAgainstSchema(t *testing.T) {
 			e.Datasets.HelmReleases.Data = []HelmRelease{}
 			e.Datasets.PodImages.Data = []PodImage{}
 			e.Datasets.Cluster.Data.Nodes = []Node{}
+			e.Datasets.Cluster.Data.Gluekube = nil
 			e.Datasets.ArgoCD.Data = &ArgoCDData{RootApplication: "captain-manifests", RootFound: false,
 				ApplicationSets: []ArgoApplicationSet{}, Applications: []ArgoApplication{}}
 			return e

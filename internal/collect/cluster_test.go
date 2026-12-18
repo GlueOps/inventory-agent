@@ -70,6 +70,114 @@ func TestClusterCollectsVersionAndNodes(t *testing.T) {
 	}
 }
 
+func gluekubeCM(data map[string]string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "gluekube-metadata", Namespace: "default"},
+		Data:       data,
+	}
+}
+
+func TestClusterGluekubeMetadataPresent(t *testing.T) {
+	client := clusterClient(node("n1"), gluekubeCM(map[string]string{
+		"gluekube_version":            "v1.35.9-gluekube.5",
+		"control_plane_node_versions": `["v1.35.9"]`,
+		"worker_node_versions":        `["v1.34.12", "v1.35.9"]`,
+		"unrelated":                   "should-not-leak",
+	}))
+	log, _ := testLogger()
+	section := Cluster(context.Background(), client, log)
+	gk := section.Data.Gluekube
+	if section.Status != payload.StatusOK || gk == nil {
+		t.Fatalf("unexpected: %+v", section)
+	}
+	raw, _ := json.Marshal(gk)
+	want := `{"gluekube_version":"v1.35.9-gluekube.5","control_plane_node_versions":["v1.35.9"],"worker_node_versions":["v1.34.12","v1.35.9"]}`
+	if string(raw) != want {
+		t.Fatalf("got %s, want %s", raw, want)
+	}
+	all, _ := json.Marshal(section)
+	if contains(string(all), "should-not-leak") {
+		t.Error("unknown ConfigMap keys leaked into the payload")
+	}
+}
+
+func TestClusterGluekubeMetadataAbsentIsOmitted(t *testing.T) {
+	log, _ := testLogger()
+	section := Cluster(context.Background(), clusterClient(node("n1")), log)
+	if section.Status != payload.StatusOK || section.Data.Gluekube != nil {
+		t.Fatalf("expected ok without gluekube, got %+v", section)
+	}
+	raw, _ := json.Marshal(section)
+	if contains(string(raw), "gluekube") {
+		t.Errorf("gluekube key must be omitted when the ConfigMap is absent: %s", raw)
+	}
+}
+
+func TestClusterGluekubeMetadataPartialOmitsMissingKeys(t *testing.T) {
+	client := clusterClient(node("n1"), gluekubeCM(map[string]string{
+		"gluekube_version":     " v1.35.9-gluekube.5 ",
+		"worker_node_versions": `[" ", "v1.35.9 "]`,
+	}))
+	log, _ := testLogger()
+	section := Cluster(context.Background(), client, log)
+	raw, _ := json.Marshal(section.Data.Gluekube)
+	if string(raw) != `{"gluekube_version":"v1.35.9-gluekube.5","worker_node_versions":["v1.35.9"]}` {
+		t.Fatalf("unexpected partial payload: %s", raw)
+	}
+}
+
+func TestClusterGluekubeMetadataMalformedListsAreOmitted(t *testing.T) {
+	for name, val := range map[string]string{
+		"not json":     "v1.35.9",
+		"old csv form": "v1.34.12,v1.35.9",
+		"not an array": `{"a":"b"}`,
+		"non-string":   `[1, 2]`,
+		"empty array":  `[]`,
+		"only blanks":  `["", " "]`,
+		"blank":        "  ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := clusterClient(node("n1"), gluekubeCM(map[string]string{
+				"gluekube_version":     "v1.35.9-gluekube.5",
+				"worker_node_versions": val,
+			}))
+			log, _ := testLogger()
+			section := Cluster(context.Background(), client, log)
+			raw, _ := json.Marshal(section.Data.Gluekube)
+			if section.Status != payload.StatusOK || string(raw) != `{"gluekube_version":"v1.35.9-gluekube.5"}` {
+				t.Fatalf("expected list omitted, got %s", raw)
+			}
+		})
+	}
+}
+
+func TestClusterGluekubeMetadataEmptyConfigMapIsOmitted(t *testing.T) {
+	log, _ := testLogger()
+	section := Cluster(context.Background(), clusterClient(node("n1"), gluekubeCM(nil)), log)
+	if section.Data.Gluekube != nil {
+		t.Fatalf("expected nil, got %+v", section.Data.Gluekube)
+	}
+}
+
+func TestClusterGluekubeMetadataErrorsDoNotFailSection(t *testing.T) {
+	for name, err := range map[string]error{
+		"forbidden":   apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "gluekube-metadata", errors.New("denied")),
+		"unavailable": apierrors.NewServiceUnavailable("down"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := clusterClient(node("n1"))
+			client.PrependReactor("get", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, err
+			})
+			log, _ := testLogger()
+			section := Cluster(context.Background(), client, log)
+			if section.Status != payload.StatusOK || section.Data == nil || section.Data.Gluekube != nil || len(section.Data.Nodes) != 1 {
+				t.Fatalf("section must stay ok without gluekube, got %+v", section)
+			}
+		})
+	}
+}
+
 func contains(s, sub string) bool { return len(sub) > 0 && len(s) >= len(sub) && indexOf(s, sub) >= 0 }
 
 func indexOf(s, sub string) int {
