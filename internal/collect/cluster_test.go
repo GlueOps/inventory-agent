@@ -66,7 +66,7 @@ func TestClusterCollectsVersionAndNodes(t *testing.T) {
 	}
 	raw, _ := json.Marshal(section)
 	for _, forbidden := range []string{"should-not-leak", "providerID", "aws:///", "m5.large", "kubeProxyVersion", "kube_proxy"} {
-		if contains(string(raw), forbidden) {
+		if strings.Contains(string(raw), forbidden) {
 			t.Errorf("cluster payload leaks %q", forbidden)
 		}
 	}
@@ -98,7 +98,7 @@ func TestClusterGluekubeMetadataPresent(t *testing.T) {
 		t.Fatalf("got %s, want %s", raw, want)
 	}
 	all, _ := json.Marshal(section)
-	if contains(string(all), "should-not-leak") {
+	if strings.Contains(string(all), "should-not-leak") {
 		t.Error("unknown ConfigMap keys leaked into the payload")
 	}
 }
@@ -109,11 +109,11 @@ func TestClusterGluekubeMetadataAbsentIsOmitted(t *testing.T) {
 	if section.Status != payload.StatusOK || section.Data.Gluekube != nil {
 		t.Fatalf("expected ok without gluekube, got %+v", section)
 	}
-	if contains(logs.String(), "gluekube") {
+	if strings.Contains(logs.String(), "gluekube") {
 		t.Errorf("an absent ConfigMap must not be logged: %s", logs)
 	}
 	raw, _ := json.Marshal(section)
-	if contains(string(raw), "gluekube") {
+	if strings.Contains(string(raw), "gluekube") {
 		t.Errorf("gluekube key must be omitted when the ConfigMap is absent: %s", raw)
 	}
 }
@@ -172,56 +172,70 @@ func TestClusterGluekubeMetadataErrorsDoNotFailSection(t *testing.T) {
 		"forbidden":   {apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "gluekube-versions", errors.New("denied")), "rbac_denied"},
 		"unavailable": {apierrors.NewServiceUnavailable("down"), "api_unavailable"},
 	} {
-		err, wantReason := tc.err, tc.wantReason
 		t.Run(name, func(t *testing.T) {
 			client := clusterClient(node("n1"))
 			client.PrependReactor("get", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
-				return true, nil, err
+				return true, nil, tc.err
 			})
 			log, logs := testLogger()
 			section := Cluster(context.Background(), client, log)
 			if section.Status != payload.StatusOK || section.Data == nil || section.Data.Gluekube != nil || len(section.Data.Nodes) != 1 {
 				t.Fatalf("section must stay ok without gluekube, got %+v", section)
 			}
-			if !contains(logs.String(), "gluekube metadata unavailable") || !contains(logs.String(), wantReason) {
-				t.Errorf("expected a warning with reason %q, got: %s", wantReason, logs)
+			if !strings.Contains(logs.String(), "gluekube metadata unavailable") || !strings.Contains(logs.String(), tc.wantReason) {
+				t.Errorf("expected a warning with reason %q, got: %s", tc.wantReason, logs)
 			}
 		})
 	}
 }
 
-func TestClusterGluekubeMetadataBoundsAndFormat(t *testing.T) {
-	long := strings.Repeat("a", maxVersionLen+1)
+func TestClusterGluekubeMetadataBounds(t *testing.T) {
+	atLimit := strings.Repeat("a", maxVersionLen)
+	overLimit := strings.Repeat("b", maxVersionLen+1)
 	var many []string
 	for i := 0; i < maxVersionEntries+5; i++ {
 		many = append(many, fmt.Sprintf("v1.%d.0", i))
 	}
 	manyJSON, _ := json.Marshal(many)
 	client := clusterClient(node("n1"), gluekubeCM(map[string]string{
-		"gluekube_version":            long,
-		"control_plane_node_versions": `["v1.35.9", "<script>alert(1)</script>", "v1 35", "` + long + `", "v1.35.9-gluekube.5+build_1", "feat/foo-bar", "dev"]`,
+		"gluekube_version":            overLimit,
+		"control_plane_node_versions": `["v1.35.9", "` + atLimit + `", "` + overLimit + `"]`,
 		"worker_node_versions":        string(manyJSON),
 	}))
-	log, _ := testLogger()
+	log, logs := testLogger()
 	gk := Cluster(context.Background(), client, log).Data.Gluekube
 	if gk == nil {
 		t.Fatal("expected gluekube object")
 	}
 	if gk.GluekubeVersion != "" {
-		t.Errorf("over-long version must be dropped, got %q", gk.GluekubeVersion)
+		t.Errorf("over-long gluekube_version must be dropped, got %d characters", len(gk.GluekubeVersion))
 	}
-	if got := strings.Join(gk.ControlPlaneNodeVersions, ","); got != "v1.35.9,v1.35.9-gluekube.5+build_1,feat/foo-bar,dev" {
-		t.Errorf("invalid entries must be dropped, got %q", got)
+	if got := strings.Join(gk.ControlPlaneNodeVersions, ","); got != "v1.35.9,"+atLimit {
+		t.Errorf("a value of exactly %d characters must be kept and a longer one dropped, got %d entries", maxVersionLen, len(gk.ControlPlaneNodeVersions))
 	}
 	if len(gk.WorkerNodeVersions) != maxVersionEntries || gk.WorkerNodeVersions[0] != "v1.0.0" {
 		t.Errorf("list must keep the first %d entries, got %d", maxVersionEntries, len(gk.WorkerNodeVersions))
+	}
+	// One warning per key and reason, naming the key, never the value.
+	out := logs.String()
+	for _, want := range []string{
+		`"key":"gluekube_version","reason":"invalid_value"`,
+		`"key":"control_plane_node_versions","reason":"invalid_value"`,
+		`"key":"worker_node_versions","reason":"truncated"`,
+	} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("expected exactly one log line with %s, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, overLimit) || strings.Contains(out, "v1.40.0") {
+		t.Error("logs must not contain the dropped values")
 	}
 }
 
 func TestClusterGluekubeVersionAcceptsBranchBuildNames(t *testing.T) {
 	// GlueKube's container_image workflow sets GLUEKUBE_VERSION to github.ref_name:
 	// the release tag, or the branch name on a manual run from a branch.
-	for _, v := range []string{"v1.35.9-gluekube.5", "dev", "feat/record-versions"} {
+	for _, v := range []string{"v1.35.9-gluekube.5", "dev", "feat/record-versions", "feat/a@b#c"} {
 		client := clusterClient(node("n1"), gluekubeCM(map[string]string{"gluekube_version": v}))
 		log, _ := testLogger()
 		gk := Cluster(context.Background(), client, log).Data.Gluekube
@@ -229,17 +243,6 @@ func TestClusterGluekubeVersionAcceptsBranchBuildNames(t *testing.T) {
 			t.Errorf("gluekube_version %q must be kept, got %+v", v, gk)
 		}
 	}
-}
-
-func contains(s, sub string) bool { return len(sub) > 0 && len(s) >= len(sub) && indexOf(s, sub) >= 0 }
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }
 
 func TestClusterNodesForbidden(t *testing.T) {

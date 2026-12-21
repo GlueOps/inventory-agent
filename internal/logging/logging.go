@@ -22,6 +22,8 @@ const (
 	ReasonClusterUIDUnavailable = "cluster_uid_unavailable"
 	ReasonKubeClientUnavailable = "kube_client_unavailable"
 	ReasonInternalError         = "internal_error"
+	ReasonInvalidValue          = "invalid_value"
+	ReasonTruncated             = "truncated"
 )
 
 // TimeLayout is the RFC 3339 UTC millisecond layout used everywhere.

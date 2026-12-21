@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/glueops/inventory-agent/internal/logging"
 	"github.com/glueops/inventory-agent/internal/schema"
 )
 
@@ -82,11 +82,6 @@ const (
 	maxVersionEntries = 32
 )
 
-// versionPattern is what a version string may look like: no whitespace,
-// quotes or markup. "/" is allowed because GlueKube images built from a branch
-// carry the branch name (feat/foo) as gluekube_version.
-var versionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+/-]*$`)
-
 // gluekubeMetadata reads the GlueKube ConfigMap. It is best effort: a missing
 // ConfigMap (not a GlueKube cluster, or not yet written), a refused read (the
 // ServiceAccount predates the RBAC grant) or any other failure yields nil and
@@ -100,7 +95,7 @@ func gluekubeMetadata(ctx context.Context, client kubernetes.Interface, log *slo
 		return nil
 	}
 	gk := &schema.Gluekube{
-		GluekubeVersion:          cleanVersion(cm.Data["gluekube_version"]),
+		GluekubeVersion:          singleVersion(cm.Data, "gluekube_version", log),
 		ControlPlaneNodeVersions: versionList(cm.Data, "control_plane_node_versions", log),
 		WorkerNodeVersions:       versionList(cm.Data, "worker_node_versions", log),
 	}
@@ -110,21 +105,29 @@ func gluekubeMetadata(ctx context.Context, client kubernetes.Interface, log *slo
 	return gk
 }
 
-// cleanVersion trims v and returns it, or "" if it is blank, longer than
-// maxVersionLen or not shaped like a version.
-func cleanVersion(v string) string {
-	v = strings.TrimSpace(v)
-	if len(v) > maxVersionLen || !versionPattern.MatchString(v) {
+// warnDropped logs that part of a ConfigMap key was not sent. It names the key
+// and the reason, never the value.
+func warnDropped(log *slog.Logger, key, reason string) {
+	log.Warn("gluekube metadata value dropped", "section", "cluster", "key", key, "reason", reason)
+}
+
+// singleVersion returns the trimmed string at key, or "" if it is blank or
+// longer than maxVersionLen (the latter is logged).
+func singleVersion(data map[string]string, key string, log *slog.Logger) string {
+	v := strings.TrimSpace(data[key])
+	if len(v) > maxVersionLen {
+		warnDropped(log, key, logging.ReasonInvalidValue)
 		return ""
 	}
 	return v
 }
 
 // versionList decodes a ConfigMap value holding a JSON array of strings, such
-// as '["v1.34.12","v1.35.9"]'. Entries are cleaned with cleanVersion and
-// invalid ones dropped, in the order given, keeping at most maxVersionEntries.
-// A missing key, malformed JSON, a non-string entry or no valid entry yields
-// nil (the field is omitted); only the key name is logged.
+// as '["v1.34.12","v1.35.9"]'. Entries are trimmed and blank ones dropped, in
+// the order given. An entry longer than maxVersionLen is dropped, and entries
+// past maxVersionEntries are cut; each is logged once per key. A missing key,
+// malformed JSON, a non-string entry or no remaining entry yields nil (the
+// field is omitted); only the key name is logged, never a value.
 func versionList(data map[string]string, key string, log *slog.Logger) []string {
 	raw := strings.TrimSpace(data[key])
 	if raw == "" {
@@ -136,10 +139,24 @@ func versionList(data map[string]string, key string, log *slog.Logger) []string 
 		return nil
 	}
 	var out []string
+	tooLong, tooMany := false, false
 	for _, v := range in {
-		if v = cleanVersion(v); v != "" && len(out) < maxVersionEntries {
+		v = strings.TrimSpace(v)
+		switch {
+		case v == "":
+		case len(v) > maxVersionLen:
+			tooLong = true
+		case len(out) >= maxVersionEntries:
+			tooMany = true
+		default:
 			out = append(out, v)
 		}
+	}
+	if tooLong {
+		warnDropped(log, key, logging.ReasonInvalidValue)
+	}
+	if tooMany {
+		warnDropped(log, key, logging.ReasonTruncated)
 	}
 	return out
 }

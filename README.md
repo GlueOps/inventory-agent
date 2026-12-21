@@ -43,7 +43,7 @@ copied from the ConfigMap GlueKube maintains in `default`, where the two lists
 are stored as JSON arrays (`'["v1.34.12","v1.35.9"]'`). It is best effort: when the
 ConfigMap is absent, empty, or cannot be read (403, 5xx), the object is
 omitted and the `cluster` section stays `ok`; keys that are missing, blank,
-malformed (not a JSON array of strings) or empty are omitted individually. Entries must look like a version (up to 128 characters of `[0-9A-Za-z._+/-]`, starting alphanumeric; `/` is allowed for branch builds) or they are dropped, and each list keeps at most 32. Other keys in the ConfigMap are never read.
+malformed (not a JSON array of strings) or empty are omitted individually. An entry or `gluekube_version` longer than 128 characters is dropped, and each list keeps at most 32 entries; a dropped or cut value is logged by key name and reason (`invalid_value`, `truncated`) only. Other keys in the ConfigMap are never read.
 
 It never collects values, manifests, hooks, descriptions, env vars, args,
 volumes or any other pod spec field. The payload types are closed Go structs
