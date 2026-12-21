@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -67,11 +68,24 @@ func collectCluster(ctx context.Context, client kubernetes.Interface, log *slog.
 	return data, nil
 }
 
-// Location and keys of the ConfigMap GlueKube maintains.
+// Namespace and name of the ConfigMap GlueKube's record-versions playbook writes.
 const (
 	gluekubeNamespace = "default"
-	gluekubeConfigMap = "gluekube-metadata"
+	gluekubeConfigMap = "gluekube-versions"
 )
+
+// Bounds on what is copied from the ConfigMap into the payload. Real values
+// are short (`v1.35.9`, `v1.35.9-gluekube.5`, `dev`); anyone who can write the
+// ConfigMap could otherwise add up to 1 MiB of free text to every snapshot.
+const (
+	maxVersionLen     = 128
+	maxVersionEntries = 32
+)
+
+// versionPattern is what a version string may look like: no whitespace,
+// quotes or markup. "/" is allowed because GlueKube images built from a branch
+// carry the branch name (feat/foo) as gluekube_version.
+var versionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+/-]*$`)
 
 // gluekubeMetadata reads the GlueKube ConfigMap. It is best effort: a missing
 // ConfigMap (not a GlueKube cluster, or not yet written), a refused read (the
@@ -86,7 +100,7 @@ func gluekubeMetadata(ctx context.Context, client kubernetes.Interface, log *slo
 		return nil
 	}
 	gk := &schema.Gluekube{
-		GluekubeVersion:          strings.TrimSpace(cm.Data["gluekube_version"]),
+		GluekubeVersion:          cleanVersion(cm.Data["gluekube_version"]),
 		ControlPlaneNodeVersions: versionList(cm.Data, "control_plane_node_versions", log),
 		WorkerNodeVersions:       versionList(cm.Data, "worker_node_versions", log),
 	}
@@ -96,13 +110,24 @@ func gluekubeMetadata(ctx context.Context, client kubernetes.Interface, log *slo
 	return gk
 }
 
+// cleanVersion trims v and returns it, or "" if it is blank, longer than
+// maxVersionLen or not shaped like a version.
+func cleanVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) > maxVersionLen || !versionPattern.MatchString(v) {
+		return ""
+	}
+	return v
+}
+
 // versionList decodes a ConfigMap value holding a JSON array of strings, such
-// as '["v1.34.12","v1.35.9"]'. Entries are trimmed and blank ones dropped, in
-// the order given. A missing key, malformed JSON, a non-string entry or an
-// empty list yields nil (the field is omitted); only the key name is logged.
+// as '["v1.34.12","v1.35.9"]'. Entries are cleaned with cleanVersion and
+// invalid ones dropped, in the order given, keeping at most maxVersionEntries.
+// A missing key, malformed JSON, a non-string entry or no valid entry yields
+// nil (the field is omitted); only the key name is logged.
 func versionList(data map[string]string, key string, log *slog.Logger) []string {
-	raw, ok := data[key]
-	if !ok || strings.TrimSpace(raw) == "" {
+	raw := strings.TrimSpace(data[key])
+	if raw == "" {
 		return nil
 	}
 	var in []string
@@ -112,7 +137,7 @@ func versionList(data map[string]string, key string, log *slog.Logger) []string 
 	}
 	var out []string
 	for _, v := range in {
-		if v = strings.TrimSpace(v); v != "" {
+		if v = cleanVersion(v); v != "" && len(out) < maxVersionEntries {
 			out = append(out, v)
 		}
 	}

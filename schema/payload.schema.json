@@ -72,13 +72,13 @@
       }
     },
     "gluekube": {
-      "description": "From the default/gluekube-metadata ConfigMap; the whole object is omitted when the ConfigMap is absent.",
+      "description": "From the default/gluekube-versions ConfigMap; the whole object is omitted when the ConfigMap is absent.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "gluekube_version": { "type": "string" },
-        "control_plane_node_versions": { "type": "array", "items": { "type": "string" } },
-        "worker_node_versions": { "type": "array", "items": { "type": "string" } }
+        "gluekube_version": { "type": "string", "maxLength": 128 },
+        "control_plane_node_versions": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 128 } },
+        "worker_node_versions": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 128 } }
       }
     },
     "node": {

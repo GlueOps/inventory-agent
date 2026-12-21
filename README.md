@@ -7,7 +7,7 @@ endpoint, logs one structured summary line, and exits 0 no matter what.
 
 | Dataset         | Source                                                        | Contents                                                                 |
 |-----------------|---------------------------------------------------------------|--------------------------------------------------------------------------|
-| `cluster`       | `GET /version`, `list nodes`, `get` ConfigMap `default/gluekube-metadata` | Kubernetes version/platform; per node `status.nodeInfo` version fields; optional `gluekube` object |
+| `cluster`       | `GET /version`, `list nodes`, `get` ConfigMap `default/gluekube-versions` | Kubernetes version/platform; per node `status.nodeInfo` version fields; optional `gluekube` object |
 | `helm_releases` | Helm release Secrets in `HELM_NAMESPACE` (label `owner=helm`) | Nine metadata fields per release, latest revision only                   |
 | `pod_images`    | `list namespaces`, then `list pods` in each one matching `NAMESPACE_PATTERN` | One row per init/app container: owner, derived workload, image, digest   |
 | `argocd`        | `get` the root Application (`ARGOCD_ROOT_APPLICATION`), `list` ApplicationSets and Applications in `ARGOCD_NAMESPACE` | The ApplicationSets and Applications the root deploys: sources (repo, chart/path, `targetRevision`), sync/health status, synced revisions |
@@ -43,7 +43,7 @@ copied from the ConfigMap GlueKube maintains in `default`, where the two lists
 are stored as JSON arrays (`'["v1.34.12","v1.35.9"]'`). It is best effort: when the
 ConfigMap is absent, empty, or cannot be read (403, 5xx), the object is
 omitted and the `cluster` section stays `ok`; keys that are missing, blank,
-malformed (not a JSON array of strings) or empty are omitted individually. Other keys in the ConfigMap are never read.
+malformed (not a JSON array of strings) or empty are omitted individually. Entries must look like a version (up to 128 characters of `[0-9A-Za-z._+/-]`, starting alphanumeric; `/` is allowed for branch builds) or they are dropped, and each list keeps at most 32. Other keys in the ConfigMap are never read.
 
 It never collects values, manifests, hooks, descriptions, env vars, args,
 volumes or any other pod spec field. The payload types are closed Go structs
@@ -74,7 +74,7 @@ All configuration is via environment variables.
 
 The ServiceAccount needs `list` on Namespaces (cluster-scoped), `get`/`list`
 on Pods in every namespace the pattern can match, `get`/`list` on Secrets in
-`HELM_NAMESPACE`, `get`/`list` on Nodes, `get` on the ConfigMap `gluekube-metadata` in `default` (optional), and `get`/`list` on
+`HELM_NAMESPACE`, `get`/`list` on Nodes, `get` on the ConfigMap `gluekube-versions` in `default` (optional), and `get`/`list` on
 `applications` and `applicationsets` (`argoproj.io`) in `ARGOCD_NAMESPACE`.
 
 There is no authentication in v1. `send.Options.BearerToken` is the reserved
