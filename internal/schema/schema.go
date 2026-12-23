@@ -76,6 +76,15 @@ type ClusterData struct {
 	K8sMinor   string `json:"k8s_minor"`
 	Platform   string `json:"platform"`
 	Nodes      []Node `json:"nodes"`
+	// Gluekube comes from the default/gluekube-versions ConfigMap; omitted when unavailable.
+	Gluekube *Gluekube `json:"gluekube,omitempty"`
+}
+
+// Gluekube is the GlueKube release and node versions; empty fields are omitted.
+type Gluekube struct {
+	GluekubeVersion          string   `json:"gluekube_version,omitempty"`
+	ControlPlaneNodeVersions []string `json:"control_plane_node_versions,omitempty"`
+	WorkerNodeVersions       []string `json:"worker_node_versions,omitempty"`
 }
 
 // Node is one entry per node the API lists, taken from node.status.nodeInfo.

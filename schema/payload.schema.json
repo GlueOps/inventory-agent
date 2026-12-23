@@ -67,7 +67,18 @@
         "k8s_major": { "type": "string" },
         "k8s_minor": { "type": "string" },
         "platform": { "type": "string" },
-        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } }
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "gluekube": { "$ref": "#/$defs/gluekube" }
+      }
+    },
+    "gluekube": {
+      "description": "From the default/gluekube-versions ConfigMap; the whole object is omitted when the ConfigMap is absent.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gluekube_version": { "type": "string", "maxLength": 128 },
+        "control_plane_node_versions": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 128 } },
+        "worker_node_versions": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 128 } }
       }
     },
     "node": {
