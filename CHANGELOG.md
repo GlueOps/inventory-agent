@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/GlueOps/inventory-agent/compare/v1.4.0...v1.5.0) (2026-12-23)
+
+
+### Features
+
+* report GlueKube and node versions from gluekube-versions ([#25](https://github.com/GlueOps/inventory-agent/issues/25)) ([3fbbfb7](https://github.com/GlueOps/inventory-agent/commit/3fbbfb7acd73d10f59329597e63a15926699ecd2))
+
 ## [1.4.0](https://github.com/GlueOps/inventory-agent/compare/v1.3.0...v1.4.0) (2026-11-11)
 
 
